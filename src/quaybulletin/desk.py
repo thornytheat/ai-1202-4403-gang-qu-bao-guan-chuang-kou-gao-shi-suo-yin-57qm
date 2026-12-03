@@ -11,6 +11,8 @@ from .queue_estimates.service import QueueEstimatesObservations, freshness, sele
 from .counter_selection.service import CounterSelectionDeskDecision
 from .counter_advice.contracts import CounterAdviceBinding
 from .counter_advice.service import CounterAdviceReceipts
+from .lexicon_withdrawal.service import LexiconWithdrawalService
+from .lexicon_withdrawal.probe import LexiconLookupProbe
 
 
 
@@ -26,14 +28,25 @@ class NoticeDesk:
         self.features = QueueEstimatesObservations(settings)
         self.decider = CounterSelectionDeskDecision(settings)
         self.receipts = CounterAdviceReceipts(settings)
+        self.withdrawal_probe = LexiconLookupProbe(
+            settings, rewriter=self.rewrite, catalog=self.catalog, policies=self.policies,
+            finder=self.finder, features=self.features, decider=self.decider)
+        self.withdrawals = LexiconWithdrawalService(
+            settings, probe=self.withdrawal_probe.run, clock=self.clock)
         self.experiments = None
         self.commands = {'stage': self.catalog.stage, 'publish': self.catalog.publish, 'restore': self.catalog.restore,
                          'lexicon': self.rewrite.update, 'restrictions': self.policies.update,
-                         'observations': self.features.append}
+                         'observations': self.features.append,
+                         'withdraw': self.withdrawals.apply, 'lexicon_withdraw': self.withdrawals.apply,
+                         'lexicon-withdraw': self.withdrawals.apply, 'withdrawal': self.withdrawals.apply}
         self.streams = ['catalog', 'lexicon', 'restrictions', 'observations']
         if self.experiments is not None:
             self.streams.append('experiments')
             self.commands['experiment'] = self.experiments.update
+
+    def withdraw(self, dispatch_form):
+        """提交一张词典更正撤回单（与管理接口同一路径，便于进程内调用）。"""
+        return self.manage('withdraw', dispatch_form)
 
     def manage(self, action, dispatch_form):
         customs_endpoint = self.commands.get(action)
@@ -95,6 +108,10 @@ class NoticeDesk:
                 counter_entries = tuple(item for item in counter_entries if shift_current.get(item.desk_code) == item)
         return terminal_book_version, counter_entries
 
+    def probe_lexicon(self, terminal_book_transaction, check, rules, at):
+        """用候选词典规则试跑完整查台管线（委托给撤回裁定查台器）。"""
+        return self.withdrawal_probe.run(terminal_book_transaction, check, rules, at)
+
     def execute(self, journal, broker, form, received, live, fingerprint_):
         expected = form['at']
         parties = TerminalOpeningDemand.read(form,broker)
@@ -137,6 +154,21 @@ class NoticeDesk:
             now = self.clock()
             declaration_result = self.receipts.retrieve(terminal_book_transaction, broker, key(request_id, 'request_id'), self._live(terminal_book_transaction, now))
             return self.receipts.recheck(terminal_book_transaction, declaration_result, broker, now, self.catalog, self.policies)
+
+    def receipt_archive(self, broker, request_id):
+        """回读已签发回执的当时快照。
+
+        词典规则更新可以让在线指引失效（普通回读会得到 edition_changed），
+        但回执不可变：其中保留了当时使用的叫法改写（query.replacements）
+        与当时裁定的接办柜台（customs_desks），供撤回核对与事后追溯。
+        """
+        actor = key(broker, 'actor')
+        reference = key(request_id, 'request_id')
+        with self.ledger.transaction() as terminal_book_transaction:
+            stored = terminal_book_transaction.receipt(actor, reference)
+        if stored is None:
+            raise Problem('receipt_missing', 'no archived receipt for the current reader', 404)
+        return stored[1]
 
     def feedback(self, broker, dispatch_form):
         with self.ledger.transaction(writing=True) as terminal_book_transaction:

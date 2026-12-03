@@ -13,6 +13,7 @@
 | M5 特征兼容 | 按采样和到达双时点读取等候分钟，并提供明确的目录兜底。 | observations | `src/quaybulletin/queue_estimates/contracts.py` `src/quaybulletin/queue_estimates/history.py` `src/quaybulletin/queue_estimates/service.py` | `tests/test_queue_estimates.py` |
 | M6 业务裁决 | 按照目录、匹配证据和实测信号编排按签发生效时点检索的报关柜台。 | notice | `src/quaybulletin/counter_selection/contracts.py` `src/quaybulletin/counter_selection/selection.py` `src/quaybulletin/counter_selection/service.py` | `tests/test_counter_selection.py` |
 | M7 签发和回读 | 生成按签发生效时点检索的报关柜台的可追溯摘要，根据实时生效版本校验反馈与回读。 | receipt、feedback | `src/quaybulletin/counter_advice/contracts.py` `src/quaybulletin/counter_advice/audit.py` `src/quaybulletin/counter_advice/service.py` | `tests/test_counter_advice.py` |
+| M8 词典撤回裁定 | 撤回让查台指错柜台的词典更正；按登记接办柜台核对真实查台结果，裁定最小撤回范围，幂等重试，保留历史回执。 | withdraw、receipt archive | `src/quaybulletin/lexicon_withdrawal/contracts.py` `src/quaybulletin/lexicon_withdrawal/adjudication.py` `src/quaybulletin/lexicon_withdrawal/service.py` `src/quaybulletin/desk.py` | `tests/test_lexicon_withdrawal.py` |
 
 ## 边界与回归验证
 
@@ -28,5 +29,9 @@
 | TRAP-50 | 两个通道原始分数尺度不同 | 原始分值较大的路线盖过其他候选 | 按名次融合并用固定输入对账 | `src/quaybulletin/desk_postings/matching.py` | `tests/test_desk_postings.py::TestRecall::test_reciprocal_rank_resists_raw_score_scale` |
 | TRAP-53 | 无关的长查询和当前请求混跑 | 跨请求状态影响当前分数 | 每个查询用自己的词集合与上下文 | `src/quaybulletin/desk_postings/service.py` | `tests/test_desk_postings.py::TestRecall::test_prior_query_does_not_change_scores_for_current_request` |
 | TRAP-54 | 更新词典、目录或权限后继续使用旧回执 | 新版本仍返回旧候选或旧证据 | 为索引键和回执绑定上游版本 | `src/quaybulletin/counter_advice/audit.py` | `tests/test_counter_advice.py::TestReceipt::test_stale_receipt_rejected_even_on_repeat` |
+| TRAP-55 | 撤回单超时后客户端重试 | 同一更正被回退两次或词典多开世代 | 撤回单号落库去重，同载荷重试返回原裁定 | `src/quaybulletin/lexicon_withdrawal/service.py` | `tests/test_lexicon_withdrawal.py::TestLexiconWithdrawal::test_same_order_retry_after_timeout_effects_once` |
+| TRAP-56 | 后签叫法与误改叫法共用短语段，整版回退会丢掉后签叫法 | 一律回退到更正前代，新单证查不到正确柜台；原样保留又继续错指 | 用登记接办柜台核对四组候选查台结果，选全部符合的最窄范围 | `src/quaybulletin/lexicon_withdrawal/adjudication.py` | `tests/test_lexicon_withdrawal.py::TestLexiconWithdrawal::test_adjudication_picks_narrow_scope_that_restores_all_registered_checks` |
+| TRAP-57 | 词典换版后追溯原回执 | 在线回读被 edition_changed 拦下后当时叫法与柜台无从查起 | 回执不可变，提供按读者隔离的归档快照读取 | `src/quaybulletin/desk.py` | `tests/test_lexicon_withdrawal.py::TestReceiptArchive::test_archive_keeps_terms_and_counter_after_lexicon_update` |
+| TRAP-58 | 任何撤回范围都无法满足登记柜台 | 勉强签发撤回导致新错指 | 候选矩阵全部不符时拒绝工单且不留版本/工单 | `src/quaybulletin/lexicon_withdrawal/service.py` | `tests/test_lexicon_withdrawal.py::TestLexiconWithdrawal::test_unverifiable_scope_is_rejected_without_persisting` |
 
 版本、金额和数量均以响应中的来源数据复核。单候选倒排分数与解析式对账，放大一路分数后名次融合结果须保持稳定。

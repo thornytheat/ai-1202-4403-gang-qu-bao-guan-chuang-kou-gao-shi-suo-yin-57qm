@@ -29,10 +29,13 @@ class DeclarationIntentRewriter:
         terminal_book_version = journal.append('lexicon', dispatch_form.get('expected_generation'), dispatch_form.get('effective_at'), shape)
         return {'edition': terminal_book_version.marker, 'rejected': dispatch_rejects, 'rules': len(shape)}
 
-    def prepare(self, journal, dispatch_form, at, memory=()):
+    def prepare(self, journal, dispatch_form, at, memory=(), lexicon_edition=None):
         raw = key(dispatch_form.get('text'), 'text', 420)
         scope = key(dispatch_form.get('scope', '*'), 'scope')
-        terminal_book_edition = journal.edition('lexicon', at=at)
+        if lexicon_edition is None:
+            terminal_book_edition = journal.edition('lexicon', at=at)
+        else:
+            terminal_book_edition = lexicon_edition
         # Scope-specific phrases take precedence over the global entry for the same phrase.
         rules = {}
         for rule in terminal_book_edition.value or ():

@@ -34,11 +34,13 @@ def parser():
     receipt = commands.add_parser('receipt', help='read a decision while its original editions remain valid')
     receipt.add_argument('request_id')
     receipt.add_argument('--actor', default='reader')
+    receipt.add_argument('--archive', action='store_true', help='read the immutable historical receipt snapshot')
     feedback = commands.add_parser('feedback', help='record an action about a presented result')
     feedback.add_argument('input', type=Path)
     feedback.add_argument('--actor', default='reader')
     upload = commands.add_parser('load', help='apply a versioned operational document')
-    upload.add_argument('operation', choices=('stage', 'publish', 'restore', 'lexicon', 'restrictions', 'observations'))
+    upload.add_argument('operation', choices=('stage', 'publish', 'restore', 'lexicon', 'restrictions',
+                                               'observations', 'withdraw', 'lexicon_withdraw'))
     upload.add_argument('input', type=Path)
     return root
 
@@ -78,6 +80,8 @@ def command(args):
         listen(engine,args)
         return
     if args.command == 'receipt':
+        if getattr(args, 'archive', False):
+            return engine.receipt_archive(args.actor, args.request_id)
         return engine.receipt(args.actor,args.request_id)
     payload = document(args.input) if args.input else {'request_id':args.request_id,'text':args.text}
     if args.command == 'load':

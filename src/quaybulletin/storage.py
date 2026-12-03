@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS actions (
     PRIMARY KEY(principal, action_id)
 );
 CREATE INDEX IF NOT EXISTS actions_item ON actions(item_id, kind, happened);
+CREATE TABLE IF NOT EXISTS withdrawal_orders (
+    order_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL, status TEXT NOT NULL,
+    happened INTEGER NOT NULL, result TEXT NOT NULL
+);
 '''
 
 
@@ -191,3 +195,12 @@ class NoticeJournal:
         dispatch_form = {'actor':broker_principal,'action':action_id,'request':request_id,'item':item_id,
                     'kind':kind,'at':happened,'body':encoded(extra)}
         self.sql.execute('INSERT INTO actions VALUES (:actor,:action,:request,:item,:kind,:at,:body)',dispatch_form)
+
+    def withdrawal_order(self, order_id):
+        return next((dict(terminal_book_row) for terminal_book_row in self.sql.execute(
+            'SELECT order_id,request_digest,status,happened,result FROM withdrawal_orders WHERE order_id=?',
+            (order_id,))), None)
+
+    def save_withdrawal_order(self, order_id, request_digest, status, happened, result):
+        self.sql.execute('INSERT INTO withdrawal_orders VALUES (?,?,?,?,?)',
+                         (order_id, request_digest, status, happened, encoded(result)))

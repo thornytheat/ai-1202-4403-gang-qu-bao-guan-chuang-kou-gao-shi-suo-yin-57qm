@@ -40,7 +40,7 @@ class Service(ThreadingHTTPServer):
 
     def routes(self):
         base = ['GET /healthz', 'GET /routes', f'POST {ROOT_ROUTE}', f'GET {ROOT_ROUTE}/receipt?request_id=…',
-                f'POST {ROOT_ROUTE}/feedback', 'GET /api/admin/editions']
+                f'GET {ROOT_ROUTE}/receipt/archive?request_id=…', f'POST {ROOT_ROUTE}/feedback', 'GET /api/admin/editions']
         return base + [f'POST /api/admin/{name}' for name in self.desk.commands]
 
 
@@ -91,11 +91,25 @@ class JSONHandler(BaseHTTPRequestHandler):
         def reader():
             return self.server.principal(authorization)
 
+        def query_params():
+            return parse_qs(path.query, keep_blank_values=True, max_num_fields=8)
+
         def lookup():
-            ids = parse_qs(path.query,keep_blank_values=True,max_num_fields=8).get('request_id',[])
+            params = query_params()
+            ids = params.get('request_id', [])
             if len(ids) != 1:
-                raise Problem('invalid_request_id','expected exactly one receipt id',400)
-            return desk.receipt(reader(),ids[0])
+                raise Problem('invalid_request_id', 'expected exactly one receipt id', 400)
+            archived = any(value in ('1', 'true', 'yes', 'on')
+                           for name in ('archive', 'historical', 'snapshot') for value in params.get(name, []))
+            if archived:
+                return desk.receipt_archive(reader(), ids[0])
+            return desk.receipt(reader(), ids[0])
+
+        def archive_lookup():
+            ids = query_params().get('request_id', [])
+            if len(ids) != 1:
+                raise Problem('invalid_request_id', 'expected exactly one receipt id', 400)
+            return desk.receipt_archive(reader(), ids[0])
 
         def administer():
             self.server.principal(authorization,operator=True)
@@ -110,6 +124,7 @@ class JSONHandler(BaseHTTPRequestHandler):
                     ('GET', '/routes'): lambda: {'routes': self.server.routes()},
                     ('POST', ROOT_ROUTE): lambda: desk.search(self.payload(),reader()),
                     ('GET', ROOT_ROUTE+'/receipt'):lookup,
+                    ('GET', ROOT_ROUTE+'/receipt/archive'):archive_lookup,
                     ('POST', ROOT_ROUTE+'/feedback'):lambda: desk.feedback(reader(),self.payload())}
         handler = handlers.get((self.command,path.path))
         if handler is not None:
